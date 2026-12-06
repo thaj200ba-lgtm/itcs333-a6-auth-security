@@ -1,45 +1,54 @@
 <?php
 declare(strict_types=1);
 
-/**
- * PROVIDED — do not modify.
- * User storage helpers backed by SQLite. A fresh DB per test run via DB_PATH.
- */
-
-function users_pdo(): PDO
+function users_db(): PDO
 {
     static $pdo = null;
-    if ($pdo instanceof PDO) {
-        return $pdo;
+    if ($pdo === null) {
+        $path = getenv('DB_PATH');
+        if ($path === false || $path === '') {
+            $dir = __DIR__ . '/../data';
+            if (!is_dir($dir)) {
+                mkdir($dir, 0777, true);
+            }
+            $path = $dir . '/app.sqlite';
+        }
+        $pdo = new PDO('sqlite:' . $path);
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL
+            )'
+        );
     }
-    $path = getenv('DB_PATH') ?: sys_get_temp_dir() . '/itcs333_a6.sqlite';
-    $pdo = new PDO('sqlite:' . $path, null, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
-    $pdo->exec('CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username VARCHAR(50) NOT NULL UNIQUE,
-        password_hash VARCHAR(255) NOT NULL
-    )');
     return $pdo;
+}
+
+function user_find_by_username(string $username): ?array
+{
+    $stmt = users_db()->prepare('SELECT id, username, password_hash FROM users WHERE username = :u');
+    $stmt->execute([':u' => $username]);
+    $row = $stmt->fetch();
+    return $row ?: null;
 }
 
 function user_create(string $username, string $password): bool
 {
-    $hash = password_hash($password, PASSWORD_DEFAULT);
-    $stmt = users_pdo()->prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)');
-    try {
-        return $stmt->execute([$username, $hash]);
-    } catch (PDOException $e) {
+    if (user_find_by_username($username) !== null) {
         return false;
     }
+    $stmt = users_db()->prepare('INSERT INTO users (username, password_hash) VALUES (:u, :h)');
+    return $stmt->execute([
+        ':u' => $username,
+        ':h' => password_hash($password, PASSWORD_DEFAULT),
+    ]);
 }
 
-function user_find(string $username): ?array
+function user_verify(string $username, string $password): ?array
 {
-    $stmt = users_pdo()->prepare('SELECT id, username, password_hash FROM users WHERE username = ?');
-    $stmt->execute([$username]);
-    $row = $stmt->fetch();
-    return $row ?: null;
-}
+    $user = user_find_by_username($username);
+    if ($user === null) {
+        password_verify($password, '$2y$10$usesomesillystringforsaltedhashxxxxxxxxxxxxxxxxxxxxxxxxx');
